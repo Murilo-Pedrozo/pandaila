@@ -350,6 +350,7 @@ function rowHTML(it, i) {
         <div class="affix"><span>R$</span>
           <input class="in num" data-f="price" inputmode="decimal" value="${esc(numToInput(it.price))}" placeholder="0,00" />
         </div>
+        <small class="stock-src no-print" data-out="stock"></small>
       </td>
       <td data-label="Qtd. embalagem">
         <div class="qty">
@@ -389,6 +390,16 @@ function updateRow(i) {
   row.querySelector('[data-out="per"]').textContent = 'por ' + bu;
   row.querySelector('[data-out="base"]').textContent = bu;
   row.querySelector('[data-out="cost"]').textContent = brl(itemCost(it));
+  // Preço da última compra no estoque
+  const sp = stockPriceFor(it.name);
+  const src = row.querySelector('[data-out="stock"]');
+  if (!sp) {
+    src.innerHTML = '';
+  } else if (samePrice(it, sp)) {
+    src.innerHTML = `<span class="sp-ok">✓ preço do estoque</span>`;
+  } else {
+    src.innerHTML = `estoque: ${esc(brl(sp.price))} / ${esc(qty(sp.pkgQty))} ${esc(sp.pkgUnit)} <button type="button" class="linkish" data-act="usestock">usar</button>`;
+  }
   row.querySelector('[data-out="conv"]').textContent =
     unitFactor(it.pkgUnit) > 1 && parseNum(it.pkgQty) > 0
       ? `= ${qty(parseNum(it.pkgQty) * 1000)} ${bu}` : '';
@@ -406,10 +417,87 @@ function addIngredient() {
   update(true);
 }
 
+// ---------------------------------------------------------------- preços do estoque
+/** Última compra registrada no Estoque com esse nome: preço de cada embalagem e tamanho */
+function stockPriceFor(name) {
+  const n = String(name || '').trim().toLowerCase();
+  if (!n || typeof getStock !== 'function') return null;
+  const lots = getStock().filter((l) => String(l.name || '').trim().toLowerCase() === n && parseNum(l.price) > 0);
+  if (!lots.length) return null;
+  const last = lots.sort((a, b) => String(b.buyDate).localeCompare(String(a.buyDate)) || String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+  const packs = parseNum(last.packs) || 1;
+  const pkgUnit = UNIT_OPTIONS.includes(last.packUnit) ? last.packUnit : last.unit;
+  const pkgQty = parseNum(last.packQty) || parseNum(last.qtyInitial) / packs;
+  return { name: last.name, price: Math.round((parseNum(last.price) / packs) * 10000) / 10000, pkgQty, pkgUnit, buyDate: last.buyDate };
+}
+
+function samePrice(it, sp) {
+  return Math.abs(parseNum(it.price) - sp.price) < 0.005
+    && Math.abs(parseNum(it.pkgQty) * unitFactor(it.pkgUnit) - sp.pkgQty * unitFactor(sp.pkgUnit)) < 0.0005
+    && baseUnit(it.pkgUnit) === baseUnit(sp.pkgUnit);
+}
+
+/**
+ * Coloca no ingrediente o preço e a embalagem da última compra do estoque.
+ * Se a unidade muda (ex.: receita em g, estoque em un), a quantidade usada é
+ * convertida pela proporção da embalagem: 198 g de uma lata de 395 g = 0,5 un.
+ * Retorna um texto quando houve conversão.
+ */
+function applyStockPrice(i, quiet = false) {
+  const it = recipe.ingredients[i];
+  const sp = it && stockPriceFor(it.name);
+  if (!sp) return null;
+  let note = null;
+  const oldBase = baseUnit(it.pkgUnit);
+  const newBase = baseUnit(sp.pkgUnit);
+  if (oldBase !== newBase && parseNum(it.used) > 0) {
+    const oldPkg = parseNum(it.pkgQty) * unitFactor(it.pkgUnit);
+    const newPkg = sp.pkgQty * unitFactor(sp.pkgUnit);
+    if (oldPkg > 0 && newPkg > 0) {
+      const newUsed = Math.round((parseNum(it.used) / oldPkg) * newPkg * 1000) / 1000;
+      note = `${it.name}: ${qty(parseNum(it.used))} ${oldBase} virou ${qty(newUsed)} ${newBase} (no estoque está em ${newBase})`;
+      it.used = newUsed;
+    }
+  }
+  it.price = sp.price;
+  it.pkgQty = sp.pkgQty;
+  it.pkgUnit = sp.pkgUnit;
+  const row = $('ingBody').querySelector(`tr[data-i="${i}"]`);
+  if (row) {
+    row.querySelector('[data-f="price"]').value = numToInput(it.price);
+    row.querySelector('[data-f="pkgQty"]').value = numToInput(it.pkgQty);
+    row.querySelector('[data-f="pkgUnit"]').value = it.pkgUnit;
+    row.querySelector('[data-f="used"]').value = numToInput(it.used);
+    updateRow(i);
+  }
+  update(true);
+  if (!quiet) toast(note ? `Preço do estoque aplicado. Confira: ${note}.` : `Preço de "${sp.name}" puxado da compra de ${fmtDate(sp.buyDate)}.`);
+  return { note };
+}
+
+function applyAllStockPrices() {
+  let n = 0;
+  const notes = [];
+  recipe.ingredients.forEach((it, i) => {
+    const sp = stockPriceFor(it.name);
+    if (!sp || samePrice(it, sp)) return;
+    const r = applyStockPrice(i, true);
+    if (r) { n++; if (r.note) notes.push(r.note); }
+  });
+  if (!n) {
+    toast(recipe.ingredients.some((it) => stockPriceFor(it.name))
+      ? 'Os preços já estão iguais aos do estoque.'
+      : 'Nenhum ingrediente desta receita foi encontrado no estoque (o nome precisa ser igual).', 'error');
+    return;
+  }
+  toast(`${n} ${n === 1 ? 'preço atualizado' : 'preços atualizados'} pelo estoque.${notes.length ? ` Confira: ${notes.join('; ')}.` : ''}`);
+}
+
 /** Se o ingrediente já foi usado em outra receita, puxa o preço do cadastro */
 function fillFromLibrary(i) {
   const it = recipe.ingredients[i];
   if (!it || parseNum(it.price) > 0) return;
+  if (stockPriceFor(it.name)) { applyStockPrice(i); return; }
   const match = getLibrary()[it.name.trim().toLowerCase()];
   if (!match) return;
   it.price = match.price;
@@ -969,6 +1057,8 @@ function bindEvents() {
     if (e.target.dataset.f === 'name') fillFromLibrary(Number(e.target.closest('tr').dataset.i));
   });
   body.addEventListener('click', (e) => {
+    const use = e.target.closest('[data-act="usestock"]');
+    if (use) { applyStockPrice(Number(use.closest('tr').dataset.i)); return; }
     const btn = e.target.closest('[data-act="remove"]');
     if (!btn) return;
     recipe.ingredients.splice(Number(btn.closest('tr').dataset.i), 1);
@@ -1022,6 +1112,7 @@ function bindEvents() {
 
   // Botões gerais
   $('btnAddIng').addEventListener('click', addIngredient);
+  $('btnStockPrices').addEventListener('click', applyAllStockPrices);
   $('btnSave').addEventListener('click', () => saveRecipe(false));
   $('btnSaveAs').addEventListener('click', () => saveRecipe(true));
   $('btnCopy').addEventListener('click', copySummary);
