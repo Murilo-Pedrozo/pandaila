@@ -349,7 +349,7 @@ function addMovement() {
   let stockMsg = '';
   let stockShort = [];
   if (movKind === 'producao' && $('movStockOut') && $('movStockOut').checked && typeof stockOutForProduction === 'function') {
-    const out = stockOutForProduction(m.recipeId, m.qty);
+    const out = stockOutForProduction(m.recipeId, m.qty, entry.id, `Produção de ${qty(m.qty)} ${m.recipeName}`);
     entry.stockOut = out.items;               // guardado para devolver ao estoque se a produção for excluída
     stockShort = out.short;
     if (out.items.length) stockMsg = ` Baixa de ${out.items.length} ${out.items.length === 1 ? 'ingrediente' : 'ingredientes'} no estoque.`;
@@ -390,7 +390,7 @@ function deleteMovement(id) {
   setMovements(list.filter((x) => x.id !== id));
   let back = '';
   if (Array.isArray(m.stockOut) && m.stockOut.length && typeof restoreStock === 'function') {
-    restoreStock(m.stockOut);
+    restoreStock(m.stockOut, m.id);
     back = ' Os ingredientes voltaram para o estoque.';
     renderStockBadge();
   }

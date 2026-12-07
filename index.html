@@ -716,7 +716,7 @@
       <div class="sales-grid">
 
         <!-- Registrar compra -->
-        <section class="card">
+        <section class="card" id="stFormCard">
           <div class="card-head"><h3 id="stFormTitle">Registrar compra</h3></div>
           <div class="mov-form">
             <div class="field full">
@@ -772,9 +772,18 @@
               <input id="stNote" class="in" type="text" placeholder="Ex.: Atacadão" />
             </div>
           </div>
+          <div class="field st-left-field" id="stLeftWrap" hidden>
+            <label for="stLeft">Quanto ainda resta desta compra</label>
+            <div class="affix right">
+              <input id="stLeft" class="in num" type="text" inputmode="decimal" />
+              <span id="stLeftUnit">g</span>
+            </div>
+            <small class="help" id="stLeftHelp"></small>
+          </div>
           <p class="help st-storage-hint" id="stStorageHint"></p>
           <p id="stPreview" class="calc-line"></p>
           <button type="button" class="btn btn-dark btn-block" id="stAdd">Registrar compra</button>
+          <button type="button" class="btn btn-soft btn-block" id="stCancelEdit" hidden>Cancelar edição</button>
           <p class="help">O preço também atualiza o cadastro de ingredientes, então as receitas novas já usam o preço da última compra.</p>
         </section>
 
@@ -793,6 +802,32 @@
           <div id="stockList" class="stock-list"></div>
         </section>
       </div>
+
+      <!-- Comprado × usado -->
+      <section class="card">
+        <div class="card-head between">
+          <div>
+            <h3>Comprado × usado</h3>
+            <p class="sub">Tudo o que você já comprou de cada produto, quanto usou e quanto ainda tem.</p>
+          </div>
+          <select id="stSumPeriod" class="in st-period" aria-label="Período do resumo">
+            <option value="all">Desde o início</option>
+          </select>
+        </div>
+        <div id="stSummary"></div>
+      </section>
+
+      <!-- Histórico -->
+      <section class="card">
+        <div class="card-head between">
+          <div>
+            <h3>Histórico de compras e baixas</h3>
+            <p class="sub">Cada compra, uso em produção, baixa manual e ajuste, do mais recente para o mais antigo.</p>
+          </div>
+          <input id="stHistSearch" class="in st-search" type="search" placeholder="Filtrar produto…" aria-label="Filtrar histórico por produto" />
+        </div>
+        <div id="stHistory"></div>
+      </section>
     </div>
 
     <!-- Validades e armazenamento -->

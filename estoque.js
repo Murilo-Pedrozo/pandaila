@@ -18,6 +18,9 @@ const SOON_DAYS = 7;
 
 let stockFilter = 'all';
 let stStorageTouched = false;
+let editingLotId = null;      // compra sendo editada no formulário
+let stLeftTouched = false;
+const USE_KINDS = { producao: 'Produção', manual: 'Baixa manual', ajuste: 'Ajuste' };
 const openProducts = new Set();
 
 // ---------------------------------------------------------------- dados
@@ -95,31 +98,49 @@ function lotOrder(a, b) {
  * Tira uma quantidade do estoque de um produto (na unidade base).
  * Retorna quanto conseguiu tirar, quanto faltou e de quais lotes saiu.
  */
-function consumeStock(list, key, amount, skipExpired = false) {
-  const lots = list
+function consumeStock(list, key, amount, skipExpired = false, use = {}, lotId = null) {
+  let lots = list
     .filter((l) => stockKey(l.name, l.unit) === key && parseNum(l.qtyLeft) > 0)
     .filter((l) => { if (!skipExpired) return true; const d = daysUntil(l.expiry); return d === null || d >= 0; })
     .sort(lotOrder);
+  // Lote escolhido: sai dele primeiro; se não der, o resto sai dos outros (vence antes primeiro)
+  if (lotId) lots = [...lots.filter((l) => l.id === lotId), ...lots.filter((l) => l.id !== lotId)];
   let rest = amount;
   const taken = [];
   for (const l of lots) {
     if (rest <= 1e-9) break;
-    const t = Math.min(parseNum(l.qtyLeft), rest);
+    const t = Math.round(Math.min(parseNum(l.qtyLeft), rest) * 1000) / 1000;
+    if (t <= 0) continue;
     l.qtyLeft = Math.round((parseNum(l.qtyLeft) - t) * 1000) / 1000;
     rest -= t;
-    taken.push({ id: l.id, qty: Math.round(t * 1000) / 1000 });
+    const useId = newId();
+    if (!Array.isArray(l.uses)) l.uses = [];
+    l.uses.push({ id: useId, date: use.date || todayISO(), qty: t, kind: use.kind || 'manual', note: use.note || '', ref: use.ref || '', at: new Date().toISOString() });
+    taken.push({ id: l.id, qty: t, useId });
   }
   return { used: amount - Math.max(0, rest), missing: Math.max(0, rest), taken };
 }
 
+/** Quanto já foi usado de uma compra: o que está no histórico e o que saiu antes do histórico existir */
+function lotUsage(l) {
+  const total = Math.max(0, parseNum(l.qtyInitial) - parseNum(l.qtyLeft));
+  const recorded = (Array.isArray(l.uses) ? l.uses : []).reduce((s, u) => s + parseNum(u.qty), 0);
+  return { total, recorded, untracked: Math.max(0, Math.round((total - recorded) * 1000) / 1000) };
+}
+
+const lotUnitPrice = (l) => (parseNum(l.qtyInitial) > 0 ? parseNum(l.price) / parseNum(l.qtyInitial) : 0);
+
 /** Devolve ao estoque o que uma baixa tirou (ao excluir uma produção) */
-function restoreStock(takenByItem) {
+function restoreStock(takenByItem, ref) {
   if (!Array.isArray(takenByItem) || !takenByItem.length) return 0;
   const list = getStock();
   let n = 0;
   takenByItem.forEach((item) => (item.taken || []).forEach((t) => {
     const lot = list.find((l) => l.id === t.id);
-    if (lot) { lot.qtyLeft = Math.round((parseNum(lot.qtyLeft) + parseNum(t.qty)) * 1000) / 1000; n++; }
+    if (!lot) return;
+    lot.qtyLeft = Math.round((parseNum(lot.qtyLeft) + parseNum(t.qty)) * 1000) / 1000;
+    if (Array.isArray(lot.uses)) lot.uses = lot.uses.filter((u) => !(t.useId ? u.id === t.useId : ref && u.ref === ref));
+    n++;
   }));
   setStock(list);
   return n;
@@ -147,14 +168,14 @@ function recipeStockNeeds(recipeId, units) {
 }
 
 /** Baixa automática ao lançar uma produção. Retorna o que foi tirado (para poder desfazer). */
-function stockOutForProduction(recipeId, units) {
+function stockOutForProduction(recipeId, units, ref, note) {
   const needs = recipeStockNeeds(recipeId, units);
   if (!needs.length) return { items: [], short: [] };
   const list = getStock();
   const items = [];
   const short = [];
   needs.forEach((n) => {
-    const res = consumeStock(list, n.key, n.amount, true);     // produção nunca usa lote vencido
+    const res = consumeStock(list, n.key, n.amount, true, { kind: 'producao', ref, note });  // produção nunca usa lote vencido
     items.push({ key: n.key, name: n.name, unit: n.unit, amount: Math.round(n.amount * 1000) / 1000, taken: res.taken });
     if (res.missing > 0.0005) {
       const onlyExpired = n.have > 0 && n.haveValid < n.amount;
@@ -230,6 +251,7 @@ function addPurchase() {
   if (p.expiry && p.expiry < p.buyDate) { toast('A validade está antes da data da compra. Confira as datas.', 'error'); $('stExpiry').focus(); return; }
 
   const list = getStock();
+  if (editingLotId) { saveLotEdit(list, p); return; }
   // Se já existe o produto com outra unidade (ex.: g e ml), avisa para não misturar
   const other = stockProducts(list).find((x) => x.name.trim().toLowerCase() === p.name.toLowerCase() && x.unit !== p.unit && x.left > 0);
   if (other && !confirm(`"${p.name}" já está no estoque em ${other.unit}. Registrar esta compra em ${p.unit} vai criar um item separado. Continuar?`)) return;
@@ -256,6 +278,92 @@ function addPurchase() {
   $('stName').focus();
 }
 
+// ---------------------------------------------------------------- editar uma compra
+function startEditLot(id) {
+  const lot = getStock().find((l) => l.id === id);
+  if (!lot) return;
+  editingLotId = id;
+  stLeftTouched = false;
+  const packs = parseNum(lot.packs) || 1;
+  $('stName').value = lot.name;
+  $('stBuyDate').value = lot.buyDate || '';
+  $('stExpiry').value = lot.expiry || '';
+  $('stPacks').value = numToInput(packs);
+  $('stPackQty').value = numToInput(parseNum(lot.packQty) || parseNum(lot.qtyInitial));
+  $('stUnit').value = UNIT_OPTIONS.includes(lot.packUnit) ? lot.packUnit : lot.unit;
+  $('stPackPrice').value = numToInput(parseNum(lot.price) / packs) || '0';
+  $('stNote').value = lot.note || '';
+  $('stStorage').value = lot.storage || '';
+  stStorageTouched = !!lot.storage;
+  $('stLeft').value = numToInput(parseNum(lot.qtyLeft)) || '0';
+  setText('stFormTitle', `Editar compra: ${lot.name}`);
+  setText('stAdd', 'Salvar alterações');
+  $('stCancelEdit').hidden = false;
+  $('stLeftWrap').hidden = false;
+  $('stFormCard').classList.add('editing');
+  updateLeftField();
+  suggestPurchaseStorage();
+  updatePurchasePreview();
+  $('stFormCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  setTimeout(() => $('stName').focus({ preventScroll: true }), 300);
+}
+
+function cancelEditLot() {
+  editingLotId = null;
+  stLeftTouched = false;
+  ['stPacks', 'stPackQty', 'stPackPrice', 'stExpiry', 'stNote', 'stName', 'stLeft'].forEach((id) => { $(id).value = ''; });
+  $('stBuyDate').value = todayISO();
+  setText('stFormTitle', 'Registrar compra');
+  setText('stAdd', 'Registrar compra');
+  $('stCancelEdit').hidden = true;
+  $('stLeftWrap').hidden = true;
+  $('stFormCard').classList.remove('editing');
+  stStorageTouched = false;
+  suggestPurchaseStorage();
+  updatePurchasePreview();
+}
+
+/** No modo edição: se mudar a quantidade comprada, o que já foi usado continua igual */
+function updateLeftField() {
+  if (!editingLotId) return;
+  const lot = getStock().find((l) => l.id === editingLotId);
+  if (!lot) return;
+  const p = readPurchase();
+  const used = lotUsage(lot).total;
+  if (!stLeftTouched) $('stLeft').value = numToInput(Math.max(0, p.qty - used)) || '0';
+  setText('stLeftUnit', p.unit);
+  setText('stLeftHelp', `Já usou ${fmtStockQty(used, lot.unit)} desta compra. Se contar e o número for outro, corrija aqui: a diferença entra no histórico como ajuste.`);
+}
+
+function saveLotEdit(list, p) {
+  const lot = list.find((l) => l.id === editingLotId);
+  if (!lot) { cancelEditLot(); return; }
+  let left = Math.max(0, parseNum($('stLeft').value));
+  if (left > p.qty) { toast(`O que resta (${fmtStockQty(left, p.unit)}) não pode ser maior que o comprado (${fmtStockQty(p.qty, p.unit)}).`, 'error'); $('stLeft').focus(); return; }
+  const before = { left: parseNum(lot.qtyLeft), used: lotUsage(lot).total };
+  Object.assign(lot, {
+    name: p.name, unit: p.unit, qtyInitial: p.qty, price: p.price,
+    packs: p.packs, packQty: p.packQty, packUnit: p.unitSel,
+    buyDate: p.buyDate, expiry: p.expiry, note: p.note, storage: p.storage,
+    updatedAt: new Date().toISOString()
+  });
+  left = Math.round(left * 1000) / 1000;
+  // Diferença no que já foi usado (contagem diferente) vira um ajuste no histórico
+  const usedNow = Math.round((p.qty - left) * 1000) / 1000;
+  const diff = Math.round((usedNow - before.used) * 1000) / 1000;
+  if (stLeftTouched && Math.abs(diff) > 0.0005) {
+    if (!Array.isArray(lot.uses)) lot.uses = [];
+    lot.uses.push({ id: newId(), date: todayISO(), qty: diff, kind: 'ajuste', note: diff > 0 ? 'contagem: tinha menos' : 'contagem: tinha mais', at: new Date().toISOString() });
+  }
+  lot.qtyLeft = left;
+  if (!setStock(list)) return;
+  if (p.packPrice > 0) saveToLibrary([{ name: p.name, price: p.packPrice, pkgQty: p.packQty, pkgUnit: p.unitSel }]);
+  openProducts.add(stockKey(p.name, p.unit));
+  cancelEditLot();
+  renderStock();
+  toast(`Compra de ${p.name} atualizada.`);
+}
+
 // ---------------------------------------------------------------- tela
 function renderStockBadge() {
   const prods = stockProducts();
@@ -273,6 +381,8 @@ function renderStock() {
   if (!$('viewStock') || $('viewStock').hidden) return;
 
   const all = stockProducts();
+  renderStockSummary(all);
+  renderStockHistory(all);
   const active = all.filter((p) => p.left > 0);
   const lotsActive = active.flatMap((p) => p.activeLots);
   const soonLots = lotsActive.filter((l) => { const d = daysUntil(l.expiry); return d !== null && d >= 0 && d <= SOON_DAYS; });
@@ -331,24 +441,34 @@ function renderStock() {
     const place = lastLot.storage || (sug ? sug.place : '');
     const initActive = p.activeLots.reduce((s, l) => s + parseNum(l.qtyInitial), 0);
     const pctLeft = initActive > 0 ? Math.round((p.left / initActive) * 100) : 0;
+    const bought = p.lots.reduce((s, l) => s + parseNum(l.qtyInitial), 0);
+    const usedAll = p.lots.reduce((s, l) => s + lotUsage(l).total, 0);
     const lots = p.lots.map((l) => {
       const le = expiryInfo(l.expiry);
       const empty = !(parseNum(l.qtyLeft) > 0);
-      return `<tr class="${empty ? 'lot-empty' : ''}">
-        <td class="l nowrap">${esc(fmtDate(l.buyDate))}</td>
+      const u = lotUsage(l);
+      return `<tr class="${empty ? 'lot-empty' : ''}${editingLotId === l.id ? ' editing-row' : ''}">
+        <td class="l nowrap">${esc(fmtDate(l.buyDate))}${l.note ? `<small>${esc(l.note)}</small>` : ''}</td>
         <td class="l"><span class="exp ${empty ? 'none' : le.cls}">${esc(l.expiry ? fmtDate(l.expiry) : 'sem validade')}</span></td>
-        <td class="nowrap">${esc(fmtStockQty(parseNum(l.qtyLeft), l.unit))}<small> de ${esc(fmtStockQty(parseNum(l.qtyInitial), l.unit))}</small></td>
+        <td class="nowrap">${esc(fmtStockQty(parseNum(l.qtyInitial), l.unit))}</td>
+        <td class="nowrap">${u.total ? esc(fmtStockQty(u.total, l.unit)) : '—'}</td>
+        <td class="nowrap"><b>${esc(fmtStockQty(parseNum(l.qtyLeft), l.unit))}</b></td>
         <td class="nowrap">${esc(brl(parseNum(l.price)))}</td>
-        <td class="l item">${esc(l.note || '')}</td>
-        <td><button type="button" class="icon-btn" data-dellot="${esc(l.id)}" title="Excluir lote" aria-label="Excluir lote">${ICONS.trash}</button></td>
+        <td class="lot-btns">
+          ${empty ? '' : `<button type="button" class="btn btn-soft btn-xs" data-picklot="${esc(l.id)}" data-key="${esc(p.key)}" title="Dar baixa desta compra">Baixa</button>`}
+          <button type="button" class="btn btn-soft btn-xs" data-editlot="${esc(l.id)}">Editar</button>
+          <button type="button" class="icon-btn" data-dellot="${esc(l.id)}" title="Excluir compra" aria-label="Excluir compra">${ICONS.trash}</button>
+        </td>
       </tr>`;
     }).join('');
+    const hist = productHistory(p);
+    const lotOptions = p.activeLots.map((l) => `<option value="${esc(l.id)}">Compra de ${esc(fmtDate(l.buyDate))}${l.expiry ? ` · vence ${esc(fmtDate(l.expiry))}` : ''} · resta ${esc(fmtStockQty(parseNum(l.qtyLeft), l.unit))}</option>`).join('');
     return `
       <div class="st-prod ${p.status}" data-key="${esc(p.key)}">
         <div class="st-head">
           <div class="st-name">
             <b>${esc(p.name)}</b>
-            <small>${typeof placeTag === 'function' ? placeTag(place) + ' · ' : ''}${p.activeLots.length} ${p.activeLots.length === 1 ? 'lote' : 'lotes'} · ${esc(brl(p.value))} em estoque${p.expiredQty > 0 ? ` · <span class="neg-txt">${esc(fmtStockQty(p.expiredQty, p.unit))} vencido</span>` : ''}</small>
+            <small>${typeof placeTag === 'function' ? placeTag(place) + ' · ' : ''}comprou ${esc(fmtStockQty(bought, p.unit))} · usou ${esc(fmtStockQty(usedAll, p.unit))} · ${esc(brl(p.value))} em estoque${p.expiredQty > 0 ? ` · <span class="neg-txt">${esc(fmtStockQty(p.expiredQty, p.unit))} vencido</span>` : ''}</small>
           </div>
           <div class="st-qty"><strong>${esc(fmtStockQty(p.left, p.unit))}</strong>${pill}</div>
         </div>
@@ -358,18 +478,23 @@ function renderStock() {
             <input class="in num" type="text" inputmode="decimal" placeholder="Qtd. usada" data-useqty="${esc(p.key)}" aria-label="Quantidade usada de ${esc(p.name)}" ${p.left > 0 ? '' : 'disabled'} />
             <span class="unit-tag">${esc(p.unit)}</span>
           </div>
+          ${p.activeLots.length > 1 ? `<select class="in st-lotsel" data-uselot="${esc(p.key)}" aria-label="De qual compra tirar">
+            <option value="">Tirar do que vence antes</option>${lotOptions}
+          </select>` : ''}
           <button type="button" class="btn btn-soft" data-use="${esc(p.key)}" ${p.left > 0 ? '' : 'disabled'}>Dar baixa</button>
-          <button type="button" class="btn btn-soft" data-toggle="${esc(p.key)}" aria-expanded="${open}">${open ? 'Esconder' : 'Ver'} compras (${p.lots.length})</button>
+          <button type="button" class="btn btn-soft" data-toggle="${esc(p.key)}" aria-expanded="${open}">${open ? 'Esconder' : 'Ver'} compras e histórico (${p.lots.length})</button>
           <button type="button" class="btn btn-soft" data-rebuy="${esc(p.key)}">Comprar de novo</button>
         </div>
         <div class="st-lots" ${open ? '' : 'hidden'}>
           <div class="table-scroll">
             <table class="data-table">
-              <thead><tr><th class="l">Comprado</th><th class="l">Validade</th><th>Restante</th><th>Pago</th><th class="l">Onde</th><th></th></tr></thead>
+              <thead><tr><th class="l">Comprado em</th><th class="l">Validade</th><th>Comprou</th><th>Usou</th><th>Resta</th><th>Pago</th><th></th></tr></thead>
               <tbody>${lots}</tbody>
             </table>
           </div>
-          ${p.lots.some((l) => !(parseNum(l.qtyLeft) > 0)) ? `<button type="button" class="btn btn-soft st-clean" data-clean="${esc(p.key)}">Apagar compras já usadas</button>` : ''}
+          <h4 class="hist-title">Histórico de ${esc(p.name)}</h4>
+          ${historyHtml(hist, false)}
+          ${p.lots.some((l) => !(parseNum(l.qtyLeft) > 0)) ? `<button type="button" class="btn btn-soft st-clean" data-clean="${esc(p.key)}" title="Também apaga o histórico dessas compras">Apagar compras que acabaram</button>` : ''}
         </div>
       </div>`;
   }).join('');
@@ -379,21 +504,155 @@ function useStockManual(key) {
   const input = document.querySelector(`[data-useqty="${CSS.escape(key)}"]`);
   const amount = parseNum(input && input.value);
   if (!(amount > 0)) { toast('Digite a quantidade usada.', 'error'); if (input) input.focus(); return; }
+  const sel = document.querySelector(`[data-uselot="${CSS.escape(key)}"]`);
+  const lotId = (sel && sel.value) || pickedLot[key] || null;
   const list = getStock();
-  const res = consumeStock(list, key, amount);
+  const res = consumeStock(list, key, amount, false, { kind: 'manual' }, lotId);
   setStock(list);
+  delete pickedLot[key];
   const unit = key.split('|')[1];
   const name = (list.find((l) => stockKey(l.name, l.unit) === key) || {}).name || '';
+  const from = res.taken.length === 1
+    ? ` (da compra de ${fmtDate((list.find((l) => l.id === res.taken[0].id) || {}).buyDate)})`
+    : res.taken.length > 1 ? ` (de ${res.taken.length} compras)` : '';
   renderStock();
   toast(res.missing > 0.0005
-    ? `Baixa de ${fmtStockQty(res.used, unit)} em ${name}. Faltaram ${fmtStockQty(res.missing, unit)} no estoque.`
-    : `Baixa de ${fmtStockQty(res.used, unit)} em ${name}.`, res.missing > 0.0005 ? 'error' : 'success');
+    ? `Baixa de ${fmtStockQty(res.used, unit)} em ${name}${from}. Faltaram ${fmtStockQty(res.missing, unit)} no estoque.`
+    : `Baixa de ${fmtStockQty(res.used, unit)} em ${name}${from}.`, res.missing > 0.0005 ? 'error' : 'success');
+}
+
+const pickedLot = {};
+
+// ---------------------------------------------------------------- histórico e resumo
+/** Linhas do histórico de um produto: compras, usos e o que saiu antes do histórico existir */
+function productHistory(p) {
+  const rows = [];
+  p.lots.forEach((l) => {
+    rows.push({ date: l.buyDate, at: l.createdAt || '', kind: 'compra', name: l.name, unit: l.unit, qty: parseNum(l.qtyInitial), value: parseNum(l.price), note: l.note ? `em ${l.note}` : '', lot: l });
+    (Array.isArray(l.uses) ? l.uses : []).forEach((u) => rows.push({
+      date: u.date, at: u.at || '', kind: u.kind, name: l.name, unit: l.unit, qty: parseNum(u.qty),
+      value: parseNum(u.qty) * lotUnitPrice(l), note: u.note || '', lot: l, use: u
+    }));
+    const un = lotUsage(l).untracked;
+    if (un > 0.0005) rows.push({ date: '', at: '', kind: 'antigo', name: l.name, unit: l.unit, qty: un, value: un * lotUnitPrice(l), note: '', lot: l });
+  });
+  return rows.sort((a, b) => String(b.date || '0').localeCompare(String(a.date || '0')) || String(b.at).localeCompare(String(a.at)));
+}
+
+function historyHtml(rows, showName) {
+  if (!rows.length) return '<p class="help">Nada registrado ainda.</p>';
+  return `<ul class="hist">${rows.map((r) => {
+    const isIn = r.kind === 'compra' || (r.kind === 'ajuste' && r.qty < 0);
+    const label = r.kind === 'compra' ? 'Compra' : r.kind === 'antigo' ? 'Usado antes do histórico' : USE_KINDS[r.kind] || 'Baixa';
+    const lotTxt = r.kind === 'compra' ? '' : `da compra de ${fmtDate(r.lot.buyDate)}`;
+    const undo = r.use && (r.kind === 'manual' || r.kind === 'ajuste')
+      ? `<button type="button" class="linkish" data-undouse="${esc(r.lot.id)}|${esc(r.use.id)}">desfazer</button>` : '';
+    return `<li class="h-${r.kind}">
+      <span class="h-date">${r.date ? esc(fmtDate(r.date)) : '—'}</span>
+      <span class="h-what"><b>${esc(label)}</b>${showName ? ` · ${esc(r.name)}` : ''}<small>${esc([lotTxt, r.note].filter(Boolean).join(' · '))} ${undo}</small></span>
+      <span class="h-qty ${isIn ? 'pos' : 'neg'}">${isIn ? '+' : '−'}${esc(fmtStockQty(Math.abs(r.qty), r.unit))}<small>${esc(brl(Math.abs(r.value)))}</small></span>
+    </li>`;
+  }).join('')}</ul>`;
+}
+
+function renderStockSummary(all) {
+  const sel = $('stSumPeriod');
+  const months = new Set();
+  all.forEach((p) => p.lots.forEach((l) => {
+    if (l.buyDate) months.add(monthOf(l.buyDate));
+    (l.uses || []).forEach((u) => u.date && months.add(monthOf(u.date)));
+  }));
+  const cur = sel.value || 'all';
+  sel.innerHTML = '<option value="all">Desde o início</option>'
+    + [...months].sort().reverse().map((m) => `<option value="${m}">${esc(monthLabel(m))}</option>`).join('');
+  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : 'all';
+  const per = sel.value;
+  const inPer = (date) => per === 'all' || monthOf(date) === per;
+
+  const rows = all.map((p) => {
+    let bought = 0; let boughtValue = 0; let used = 0; let usedValue = 0; let untracked = 0;
+    p.lots.forEach((l) => {
+      const up = lotUnitPrice(l);
+      if (inPer(l.buyDate)) { bought += parseNum(l.qtyInitial); boughtValue += parseNum(l.price); }
+      (l.uses || []).forEach((u) => { if (inPer(u.date)) { used += parseNum(u.qty); usedValue += parseNum(u.qty) * up; } });
+      if (per === 'all') { const un = lotUsage(l).untracked; untracked += un; used += un; usedValue += un * up; }
+    });
+    return { p, bought, boughtValue, used, usedValue, untracked };
+  }).filter((r) => r.bought > 0 || Math.abs(r.used) > 0.0005)
+    .sort((a, b) => b.usedValue - a.usedValue || a.p.name.localeCompare(b.p.name, 'pt-BR'));
+
+  const box = $('stSummary');
+  if (!rows.length) { box.innerHTML = '<div class="empty">Nenhuma compra ou baixa neste período.</div>'; return; }
+  const tot = rows.reduce((s, r) => ({ b: s.b + r.boughtValue, u: s.u + r.usedValue }), { b: 0, u: 0 });
+  const anyUntracked = rows.some((r) => r.untracked > 0.0005);
+  box.innerHTML = `
+    <div class="sum-kpis">
+      <div><span>Comprado</span><b>${esc(brl(tot.b))}</b></div>
+      <div><span>Usado</span><b>${esc(brl(tot.u))}</b></div>
+      ${per === 'all' ? `<div><span>Ainda tem</span><b>${esc(brl(all.reduce((s, p) => s + p.value, 0)))}</b></div>` : ''}
+    </div>
+    <div class="table-scroll"><table class="data-table">
+      <thead><tr><th class="l">Produto</th><th>Comprou</th><th>Usou</th>${per === 'all' ? '<th>Resta</th>' : ''}<th>Valor comprado</th><th>Valor usado</th><th class="l uso-col">Uso</th></tr></thead>
+      <tbody>${rows.map((r) => {
+        const pct = r.bought > 0 ? Math.min(100, (r.used / r.bought) * 100) : 0;
+        return `<tr>
+          <td class="l"><b>${esc(r.p.name)}</b>${r.untracked > 0.0005 ? `<small>${esc(fmtStockQty(r.untracked, r.p.unit))} usado antes do histórico</small>` : ''}</td>
+          <td class="nowrap">${r.bought ? esc(fmtStockQty(r.bought, r.p.unit)) : '—'}</td>
+          <td class="nowrap">${Math.abs(r.used) > 0.0005 ? esc(fmtStockQty(r.used, r.p.unit)) : '—'}</td>
+          ${per === 'all' ? `<td class="nowrap"><b>${esc(fmtStockQty(r.p.left, r.p.unit))}</b></td>` : ''}
+          <td class="nowrap">${r.boughtValue ? esc(brl(r.boughtValue)) : '—'}</td>
+          <td class="nowrap">${Math.abs(r.usedValue) > 0.004 ? esc(brl(r.usedValue)) : '—'}</td>
+          <td class="l uso-col">${r.bought ? `<div class="bar good"><i style="width:${pct}%"></i></div><small>${Math.round(pct)}% usado</small>` : ''}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    ${anyUntracked && per === 'all' ? '<p class="help">"Usado antes do histórico" são baixas feitas antes desta versão: o sistema sabe quanto saiu, mas não a data. Daqui para frente cada baixa fica registrada.</p>' : ''}
+    ${per !== 'all' ? '<p class="help">No mês escolhido só entram as baixas com data. As baixas antigas, sem data, aparecem em "Desde o início".</p>' : ''}`;
+}
+
+function renderStockHistory(all) {
+  const q = $('stHistSearch').value.trim().toLowerCase();
+  const rows = all.filter((p) => !q || p.name.toLowerCase().includes(q)).flatMap(productHistory)
+    .sort((a, b) => String(b.date || '0').localeCompare(String(a.date || '0')) || String(b.at).localeCompare(String(a.at)));
+  const box = $('stHistory');
+  const limit = Number(box.dataset.limit || 30);
+  box.innerHTML = historyHtml(rows.slice(0, limit), true)
+    + (rows.length > limit ? `<button type="button" class="btn btn-soft st-more" data-more="1">Mostrar mais (${rows.length - limit})</button>` : '');
+}
+
+function undoUse(lotId, useId) {
+  const list = getStock();
+  const lot = list.find((l) => l.id === lotId);
+  const u = lot && (lot.uses || []).find((x) => x.id === useId);
+  if (!u) return;
+  if (!confirm(`Desfazer a baixa de ${fmtStockQty(Math.abs(parseNum(u.qty)), lot.unit)} de ${lot.name} (${fmtDate(u.date)})?`)) return;
+  lot.qtyLeft = Math.round(Math.min(parseNum(lot.qtyInitial), Math.max(0, parseNum(lot.qtyLeft) + parseNum(u.qty))) * 1000) / 1000;
+  lot.uses = lot.uses.filter((x) => x.id !== useId);
+  setStock(list);
+  renderStock();
+  toast('Baixa desfeita: a quantidade voltou para o estoque.');
 }
 
 function onStockClick(e) {
   const t = e.target.closest('button');
   if (!t) return;
   if (t.dataset.use) { useStockManual(t.dataset.use); return; }
+  if (t.dataset.undouse) { const [lid, uid] = t.dataset.undouse.split('|'); undoUse(lid, uid); return; }
+  if (t.dataset.editlot) { startEditLot(t.dataset.editlot); return; }
+  if (t.dataset.picklot) {
+    const key = t.dataset.key;
+    const sel = document.querySelector(`[data-uselot="${CSS.escape(key)}"]`);
+    if (sel) sel.value = t.dataset.picklot; else pickedLot[key] = t.dataset.picklot;
+    const input = document.querySelector(`[data-useqty="${CSS.escape(key)}"]`);
+    if (input) {
+      input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      input.focus({ preventScroll: true });
+      input.classList.remove('pulse'); void input.offsetWidth; input.classList.add('pulse');
+    }
+    const lot = getStock().find((l) => l.id === t.dataset.picklot);
+    if (lot) toast(`Digite quanto usou: a baixa sai da compra de ${fmtDate(lot.buyDate)}.`);
+    return;
+  }
   if (t.dataset.toggle) {
     const k = t.dataset.toggle;
     if (openProducts.has(k)) openProducts.delete(k); else openProducts.add(k);
@@ -425,7 +684,8 @@ function onStockClick(e) {
     const list = getStock();
     const lot = list.find((l) => l.id === t.dataset.dellot);
     if (!lot) return;
-    if (!confirm(`Excluir a compra de ${lot.name} feita em ${fmtDate(lot.buyDate)}? Isso tira ${fmtStockQty(parseNum(lot.qtyLeft), lot.unit)} do estoque.`)) return;
+    if (!confirm(`Excluir a compra de ${lot.name} feita em ${fmtDate(lot.buyDate)}? Isso tira ${fmtStockQty(parseNum(lot.qtyLeft), lot.unit)} do estoque e apaga o histórico dela. Se só quer corrigir algum dado, use Editar.`)) return;
+    if (editingLotId === lot.id) cancelEditLot();
     setStock(list.filter((l) => l.id !== lot.id));
     renderStock();
     toast('Compra excluída do estoque.');
@@ -433,6 +693,7 @@ function onStockClick(e) {
   }
   if (t.dataset.clean) {
     const k = t.dataset.clean;
+    if (!confirm('Apagar as compras que já acabaram? O histórico delas também some (o resumo "Comprado × usado" deixa de contar essas compras).')) return;
     setStock(getStock().filter((l) => !(stockKey(l.name, l.unit) === k && !(parseNum(l.qtyLeft) > 0))));
     renderStock();
     toast('Compras já usadas apagadas.');
@@ -456,6 +717,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Enter' && e.target.dataset.useqty) { e.preventDefault(); useStockManual(e.target.dataset.useqty); }
   });
   $('stSearch').addEventListener('input', renderStock);
+  $('stCancelEdit').addEventListener('click', cancelEditLot);
+  ['stPacks', 'stPackQty', 'stUnit'].forEach((id) => $(id).addEventListener('input', updateLeftField));
+  $('stLeft').addEventListener('input', () => { stLeftTouched = true; });
+  $('stSumPeriod').addEventListener('change', () => renderStockSummary(stockProducts()));
+  $('stHistSearch').addEventListener('input', () => { $('stHistory').dataset.limit = '30'; renderStockHistory(stockProducts()); });
+  $('stHistory').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.more) { $('stHistory').dataset.limit = String(Number($('stHistory').dataset.limit || 30) + 30); renderStockHistory(stockProducts()); }
+    if (b.dataset.undouse) { const [lid, uid] = b.dataset.undouse.split('|'); undoUse(lid, uid); }
+  });
   $('stFilter').addEventListener('click', (e) => {
     const c = e.target.closest('.chip');
     if (c) { stockFilter = c.dataset.f; renderStock(); }

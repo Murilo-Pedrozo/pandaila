@@ -48,6 +48,7 @@ const SHELF_HINTS = [
 
 /* Onde guardar cada ingrediente (pelo nome). A ordem importa: o primeiro que bater vale. */
 const ING_STORAGE = [
+  [/casquinha|biscoito|wafer|negresco|bolacha/, 'ambiente', 'pote bem fechado, para não amolecer'],
   [/polpa|sorvete|congelad/, 'freezer', ''],
   [/creme de leite fresco|nata|manteiga|margarina|\bovos?\b|queijo|requeij|cream cheese|iogurte|chantilly|leite fresco/, 'geladeira', ''],
   [/morango|uva|kiwi|framboesa|mirtilo|amora|cereja|frutas? vermelhas?/, 'geladeira', 'lave só na hora de usar'],
