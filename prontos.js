@@ -217,6 +217,7 @@ function renderFinished() {
 
   const banner = $('fgStatus');
   banner.className = 'status-banner';
+  banner.hidden = false;
   if (!all.length) {
     banner.textContent = 'Nenhuma produção lançada ainda. Quando fizer uma receita, use "Lançar produção": os ingredientes saem do estoque e os doces aparecem aqui prontos para vender.';
   } else if (expired.length) {
@@ -225,11 +226,8 @@ function renderFinished() {
   } else if (soon.length) {
     banner.classList.add('warn');
     banner.textContent = `Venda primeiro: ${soon.map((x) => `${x.g.name} (${qty(x.l.left)} un., ${dayWord(x.d)})`).join(', ')}.`;
-  } else if (units > 0) {
-    banner.classList.add('good');
-    banner.textContent = `Você tem ${qty(units)} doces prontos, que valem ${brl(value)} pelo preço de venda. Tudo dentro da validade.`;
   } else {
-    banner.textContent = 'Tudo o que foi produzido já foi vendido. Lance uma nova produção quando fizer mais.';
+    banner.hidden = true;      // tudo certo: os números de cima já contam a história
   }
 
   document.querySelectorAll('#fgFilter .chip').forEach((c) => c.classList.toggle('active', c.dataset.f === fgFilter));
@@ -269,22 +267,24 @@ function renderFinished() {
       </tr>`;
     }).join('');
     return `
-      <div class="st-prod ${g.status}">
-        <div class="st-head">
+      <div class="st-prod ${g.status}${open ? ' is-open' : ''}">
+        <div class="st-head" data-fgtoggle="${esc(g.key)}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? 'Fechar' : 'Abrir: vender, produzir, ver lotes'}">
           <div class="st-name">
             <b>${esc(g.name)}</b>
-            <small>${placeTag(g.storage)} · ${g.price ? `vende a ${esc(brl(g.price))}` : 'sem preço'}${g.left ? ` · ${esc(brl(g.value))} em vendas` : ''}${g.expiredQty > 0 ? ` · <span class="neg-txt">${qty(g.expiredQty)} vencido</span>` : ''}</small>
+            <small>${placeTag(g.storage)}${g.expiredQty > 0 ? ` · <span class="neg-txt">${qty(g.expiredQty)} vencido</span>` : ''}</small>
           </div>
           <div class="st-qty"><strong>${qty(g.left)} un.</strong>${pill}</div>
+          <span class="chev" aria-hidden="true"></span>
         </div>
-        ${g.status !== 'empty' ? `<div class="meter ${g.status}" title="${pctLeft}% do que foi produzido ainda está aqui"><i style="width:${pctLeft}%"></i></div>` : ''}
+        ${g.status !== 'empty' ? `<div class="meter ${g.status}"><i style="width:${pctLeft}%"></i></div>` : ''}
         ${g.over > 0 ? `<p class="over-note">Foram vendidos ou perdidos ${qty(g.over)} a mais do que a produção lançada. Lance a produção que faltou para o estoque bater.</p>` : ''}
+        <div class="st-body" ${open ? '' : 'hidden'}>
+        <p class="st-info">${g.price ? `vende a ${esc(brl(g.price))}` : 'sem preço'}${g.left ? ` · ${esc(brl(g.value))} em vendas` : ''} · ${g.lots.length} ${g.lots.length === 1 ? 'produção' : 'produções'}</p>
         <div class="st-actions">
           ${g.exists ? `<button type="button" class="btn btn-dark" data-fgsell="${esc(g.key)}" ${g.valid > 0 ? '' : 'disabled'}>Vender</button>
           <button type="button" class="btn btn-soft" data-fgmake="${esc(g.key)}">Produzir mais</button>` : '<span class="help">A receita foi excluída.</span>'}
-          <button type="button" class="btn btn-soft" data-fgtoggle="${esc(g.key)}" aria-expanded="${open}">${open ? 'Esconder' : 'Ver'} lotes (${g.lots.length})</button>
         </div>
-        <div class="st-lots" ${open ? '' : 'hidden'}>
+        <div class="st-lots">
           <div class="table-scroll">
             <table class="data-table">
               <thead><tr><th class="l">Feito em</th><th class="l">Validade</th><th>Restam</th><th>Vendidos</th><th>Perdidos</th><th class="l">Guardar</th><th></th></tr></thead>
@@ -292,12 +292,13 @@ function renderFinished() {
             </table>
           </div>
         </div>
+        </div>
       </div>`;
   }).join('');
 }
 
 function onFinishedClick(e) {
-  const t = e.target.closest('button');
+  const t = e.target.closest('button, [data-fgtoggle]');
   if (!t) return;
   const find = (k) => finishedStock().find((g) => g.key === k);
   if (t.dataset.fgtoggle) {
@@ -492,6 +493,9 @@ document.addEventListener('DOMContentLoaded', () => {
     b.addEventListener('click', () => showStockSub(b.dataset.sv));
   });
   $('fgList').addEventListener('click', onFinishedClick);
+  $('fgList').addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset && e.target.dataset.fgtoggle) { e.preventDefault(); e.target.click(); }
+  });
   $('fgFilter').addEventListener('click', (e) => {
     const c = e.target.closest('.chip');
     if (c) { fgFilter = c.dataset.f; renderFinished(); }

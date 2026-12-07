@@ -15,6 +15,7 @@
   <script src="vendas.js" defer></script>
   <script src="estoque.js" defer></script>
   <script src="prontos.js" defer></script>
+  <script src="guia.js" defer></script>
 </head>
 <body>
 
@@ -43,6 +44,8 @@
         </div>
       </div>
 
+      <button type="button" class="help-btn" id="btnGuide" title="Como usar o sistema">? <span>Como usar</span></button>
+
       <nav class="tabs" aria-label="Telas do sistema">
         <button type="button" class="tab active" data-view="pricing">Precificação</button>
         <button type="button" class="tab" data-view="sales">Vendas e lucro</button>
@@ -51,8 +54,6 @@
 
       <div class="top-actions" id="pricingActions">
         <button type="button" class="btn btn-light" id="btnNew">+ Nova receita</button>
-        <button type="button" class="btn btn-outline-light" data-example="geladinho">Ex.: Geladinho</button>
-        <button type="button" class="btn btn-outline-light" data-example="brigadeiro">Ex.: Brigadeiro</button>
       </div>
     </div>
   </header>
@@ -582,12 +583,10 @@
     </div>
 
     <!-- Relatório de vendas e perdas -->
-    <section class="card report-card">
-      <div class="card-head between">
-        <div>
-          <h3>Relatório de vendas e perdas</h3>
-          <p class="sub" id="chartNote"></p>
-        </div>
+    <details class="card fold report-card" id="foldReport">
+      <summary><span><b>Relatório de vendas e perdas</b><small>gráfico por dia, mais vendidos, perdas e pagamentos</small></span></summary>
+      <div class="card-head between fold-tools">
+        <p class="sub" id="chartNote"></p>
         <div class="legend">
           <span><i class="lg-net"></i>Vendas</span>
           <span><i class="lg-loss"></i>Perdas (custo)</span>
@@ -601,7 +600,7 @@
         <div><h4>Perdas por motivo</h4><div id="rLoss" class="bars"></div></div>
         <div><h4>Perdas por doce</h4><div id="rLossProd" class="bars"></div></div>
       </div>
-    </section>
+    </details>
 
     <!-- Lista de lançamentos -->
     <section class="card">
@@ -682,7 +681,7 @@
           <button type="button" class="chip" data-f="empty">Acabaram</button>
         </div>
         <div id="fgList" class="stock-list"></div>
-        <p class="help">Cada produção vira um lote com validade. As vendas saem primeiro do lote que vence antes; uma perda lançada pelo botão do lote sai daquele lote.</p>
+        
       </section>
     </div>
 
@@ -713,11 +712,11 @@
         </div>
       </div>
 
-      <div class="sales-grid">
+      <div class="stack">
 
         <!-- Registrar compra -->
-        <section class="card" id="stFormCard">
-          <div class="card-head"><h3 id="stFormTitle">Registrar compra</h3></div>
+        <section class="card form-panel" id="stFormCard" hidden>
+          <div class="card-head between"><h3 id="stFormTitle">Registrar compra</h3><button type="button" class="icon-btn" id="stCloseForm" title="Fechar" aria-label="Fechar formulário"><svg fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M6 18 18 6M6 6l12 12"/></svg></button></div>
           <div class="mov-form">
             <div class="field full">
               <label for="stName">Produto</label>
@@ -784,14 +783,17 @@
           <p id="stPreview" class="calc-line"></p>
           <button type="button" class="btn btn-dark btn-block" id="stAdd">Registrar compra</button>
           <button type="button" class="btn btn-soft btn-block" id="stCancelEdit" hidden>Cancelar edição</button>
-          <p class="help">O preço também atualiza o cadastro de ingredientes, então as receitas novas já usam o preço da última compra.</p>
+          
         </section>
 
         <!-- O que tem no estoque -->
         <section class="card">
           <div class="card-head between">
             <h3>O que tem no estoque</h3>
-            <input id="stSearch" class="in st-search" type="search" placeholder="Buscar produto…" aria-label="Buscar produto" />
+            <div class="head-tools">
+              <input id="stSearch" class="in st-search" type="search" placeholder="Buscar…" aria-label="Buscar produto" />
+              <button type="button" class="btn btn-dark" id="stOpenForm">+ Registrar compra</button>
+            </div>
           </div>
           <div class="chips" id="stFilter">
             <button type="button" class="chip active" data-f="all">Todos</button>
@@ -804,30 +806,24 @@
       </div>
 
       <!-- Comprado × usado -->
-      <section class="card">
-        <div class="card-head between">
-          <div>
-            <h3>Comprado × usado</h3>
-            <p class="sub">Tudo o que você já comprou de cada produto, quanto usou e quanto ainda tem.</p>
-          </div>
+      <details class="card fold" id="foldSummary">
+        <summary><span><b>Comprado × usado</b><small>quanto comprou, usou e ainda tem de cada produto</small></span></summary>
+        <div class="card-head between fold-tools">
           <select id="stSumPeriod" class="in st-period" aria-label="Período do resumo">
             <option value="all">Desde o início</option>
           </select>
         </div>
         <div id="stSummary"></div>
-      </section>
+      </details>
 
       <!-- Histórico -->
-      <section class="card">
-        <div class="card-head between">
-          <div>
-            <h3>Histórico de compras e baixas</h3>
-            <p class="sub">Cada compra, uso em produção, baixa manual e ajuste, do mais recente para o mais antigo.</p>
-          </div>
+      <details class="card fold" id="foldHistory">
+        <summary><span><b>Histórico</b><small>cada compra, uso em produção, baixa e ajuste</small></span></summary>
+        <div class="card-head between fold-tools">
           <input id="stHistSearch" class="in st-search" type="search" placeholder="Filtrar produto…" aria-label="Filtrar histórico por produto" />
         </div>
         <div id="stHistory"></div>
-      </section>
+      </details>
     </div>
 
     <!-- Validades e armazenamento -->
@@ -850,16 +846,32 @@
         </div>
         <div id="vReport"></div>
       </section>
-      <section class="card guide-card">
-        <div class="card-head"><h3>Como armazenar</h3></div>
+      <details class="card fold guide-card" id="foldGuide">
+        <summary><span><b>Como armazenar</b><small>freezer, geladeira e armário: o que vai em cada lugar</small></span></summary>
         <div id="storageGuide" class="guide-grid"></div>
         <p class="help">As validades sugeridas são pontos de partida. A validade real depende da receita, da embalagem e da temperatura: confira sempre.</p>
-      </section>
+      </details>
     </div>
 
   </section>
 
   <footer class="foot no-print">Precificação de Doces · receitas, vendas e estoque · seus dados ficam neste aparelho</footer>
+
+  <!-- Tutorial -->
+  <div class="guide-overlay no-print" id="guideOverlay" hidden>
+    <div class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="gTitle">
+      <button type="button" class="icon-btn g-close" id="gClose" aria-label="Fechar tutorial"><svg fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M6 18 18 6M6 6l12 12"/></svg></button>
+      <div class="g-step" id="gStepNum"></div>
+      <h2 id="gTitle"></h2>
+      <div class="g-body" id="gBody"></div>
+      <div class="g-dots" id="gDots"></div>
+      <div class="g-nav">
+        <button type="button" class="btn btn-soft" id="gPrev">Voltar</button>
+        <button type="button" class="btn btn-soft" id="gShow">Mostrar na tela</button>
+        <button type="button" class="btn btn-dark" id="gNext">Próximo</button>
+      </div>
+    </div>
+  </div>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 </body>

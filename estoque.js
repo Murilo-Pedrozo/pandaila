@@ -296,6 +296,7 @@ function startEditLot(id) {
   $('stStorage').value = lot.storage || '';
   stStorageTouched = !!lot.storage;
   $('stLeft').value = numToInput(parseNum(lot.qtyLeft)) || '0';
+  openPurchaseForm();
   setText('stFormTitle', `Editar compra: ${lot.name}`);
   setText('stAdd', 'Salvar alterações');
   $('stCancelEdit').hidden = false;
@@ -306,6 +307,17 @@ function startEditLot(id) {
   updatePurchasePreview();
   $('stFormCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   setTimeout(() => $('stName').focus({ preventScroll: true }), 300);
+}
+
+function openPurchaseForm() {
+  $('stFormCard').hidden = false;
+  $('stOpenForm').hidden = true;
+}
+
+function closePurchaseForm() {
+  if (editingLotId) cancelEditLot();
+  $('stFormCard').hidden = true;
+  $('stOpenForm').hidden = false;
 }
 
 function cancelEditLot() {
@@ -360,6 +372,7 @@ function saveLotEdit(list, p) {
   if (p.packPrice > 0) saveToLibrary([{ name: p.name, price: p.packPrice, pkgQty: p.packQty, pkgUnit: p.unitSel }]);
   openProducts.add(stockKey(p.name, p.unit));
   cancelEditLot();
+  closePurchaseForm();
   renderStock();
   toast(`Compra de ${p.name} atualizada.`);
 }
@@ -400,19 +413,20 @@ function renderStock() {
   $('stSoonCard').className = 'kpi' + (soonLots.length ? ' warn' : '');
   $('stExpiredCard').className = 'kpi' + (expLots.length ? ' bad' : '');
 
+  // O aviso só aparece quando precisa de atenção
   const banner = $('stockStatus');
   banner.className = 'status-banner';
+  banner.hidden = false;
   if (!all.length) {
-    banner.textContent = 'Nenhuma compra registrada ainda. Use o formulário para cadastrar o que você tem em casa, com a validade de cada um.';
+    banner.textContent = 'Nenhuma compra registrada ainda. Toque em "+ Registrar compra" para cadastrar o que você tem em casa.';
   } else if (expLots.length) {
     banner.classList.add('bad');
-    banner.textContent = `Atenção: ${[...new Set(expLots.map((l) => l.name))].join(', ')} ${expLots.length === 1 ? 'está vencido' : 'têm lotes vencidos'}. Confira e dê baixa (ou exclua o lote) para não usar por engano.`;
+    banner.textContent = `Vencido: ${[...new Set(expLots.map((l) => l.name))].join(', ')}. Confira e dê baixa para não usar por engano.`;
   } else if (soonLots.length) {
     banner.classList.add('warn');
     banner.textContent = `Use logo: ${soonLots.map((l) => `${l.name} (${expiryInfo(l.expiry).text})`).join(', ')}.`;
   } else {
-    banner.classList.add('good');
-    banner.textContent = `Tudo dentro da validade. Você tem ${brl(value)} em ingredientes no estoque.`;
+    banner.hidden = true;
   }
 
   document.querySelectorAll('#stFilter .chip').forEach((c) => c.classList.toggle('active', c.dataset.f === stockFilter));
@@ -450,10 +464,10 @@ function renderStock() {
       return `<tr class="${empty ? 'lot-empty' : ''}${editingLotId === l.id ? ' editing-row' : ''}">
         <td class="l nowrap">${esc(fmtDate(l.buyDate))}${l.note ? `<small>${esc(l.note)}</small>` : ''}</td>
         <td class="l"><span class="exp ${empty ? 'none' : le.cls}">${esc(l.expiry ? fmtDate(l.expiry) : 'sem validade')}</span></td>
-        <td class="nowrap">${esc(fmtStockQty(parseNum(l.qtyInitial), l.unit))}</td>
-        <td class="nowrap">${u.total ? esc(fmtStockQty(u.total, l.unit)) : '—'}</td>
-        <td class="nowrap"><b>${esc(fmtStockQty(parseNum(l.qtyLeft), l.unit))}</b></td>
-        <td class="nowrap">${esc(brl(parseNum(l.price)))}</td>
+        <td class="nowrap" data-label="Comprou">${esc(fmtStockQty(parseNum(l.qtyInitial), l.unit))}</td>
+        <td class="nowrap" data-label="Usou">${u.total ? esc(fmtStockQty(u.total, l.unit)) : '—'}</td>
+        <td class="nowrap" data-label="Resta"><b>${esc(fmtStockQty(parseNum(l.qtyLeft), l.unit))}</b></td>
+        <td class="nowrap" data-label="Pago">${esc(brl(parseNum(l.price)))}</td>
         <td class="lot-btns">
           ${empty ? '' : `<button type="button" class="btn btn-soft btn-xs" data-picklot="${esc(l.id)}" data-key="${esc(p.key)}" title="Dar baixa desta compra">Baixa</button>`}
           <button type="button" class="btn btn-soft btn-xs" data-editlot="${esc(l.id)}">Editar</button>
@@ -464,36 +478,39 @@ function renderStock() {
     const hist = productHistory(p);
     const lotOptions = p.activeLots.map((l) => `<option value="${esc(l.id)}">Compra de ${esc(fmtDate(l.buyDate))}${l.expiry ? ` · vence ${esc(fmtDate(l.expiry))}` : ''} · resta ${esc(fmtStockQty(parseNum(l.qtyLeft), l.unit))}</option>`).join('');
     return `
-      <div class="st-prod ${p.status}" data-key="${esc(p.key)}">
-        <div class="st-head">
+      <div class="st-prod ${p.status}${open ? ' is-open' : ''}" data-key="${esc(p.key)}">
+        <div class="st-head" data-toggle="${esc(p.key)}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? 'Fechar' : 'Abrir: dar baixa, ver compras e histórico'}">
           <div class="st-name">
             <b>${esc(p.name)}</b>
-            <small>${typeof placeTag === 'function' ? placeTag(place) + ' · ' : ''}comprou ${esc(fmtStockQty(bought, p.unit))} · usou ${esc(fmtStockQty(usedAll, p.unit))} · ${esc(brl(p.value))} em estoque${p.expiredQty > 0 ? ` · <span class="neg-txt">${esc(fmtStockQty(p.expiredQty, p.unit))} vencido</span>` : ''}</small>
+            <small>usou ${esc(fmtStockQty(usedAll, p.unit))} de ${esc(fmtStockQty(bought, p.unit))}${p.expiredQty > 0 ? ` · <span class="neg-txt">${esc(fmtStockQty(p.expiredQty, p.unit))} vencido</span>` : ''}</small>
           </div>
           <div class="st-qty"><strong>${esc(fmtStockQty(p.left, p.unit))}</strong>${pill}</div>
+          <span class="chev" aria-hidden="true"></span>
         </div>
-        ${p.status !== 'empty' ? `<div class="meter ${p.status}" title="${pctLeft}% do que foi comprado ainda está aqui"><i style="width:${pctLeft}%"></i></div>` : ''}
-        <div class="st-actions">
-          <div class="qty st-use">
-            <input class="in num" type="text" inputmode="decimal" placeholder="Qtd. usada" data-useqty="${esc(p.key)}" aria-label="Quantidade usada de ${esc(p.name)}" ${p.left > 0 ? '' : 'disabled'} />
-            <span class="unit-tag">${esc(p.unit)}</span>
+        ${p.status !== 'empty' ? `<div class="meter ${p.status}"><i style="width:${pctLeft}%"></i></div>` : ''}
+        <div class="st-body" ${open ? '' : 'hidden'}>
+          <p class="st-info">${typeof placeTag === 'function' ? placeTag(place) + ' · ' : ''}${esc(brl(p.value))} em estoque · ${p.lots.length} ${p.lots.length === 1 ? 'compra' : 'compras'}</p>
+          <div class="st-actions">
+            <div class="qty st-use">
+              <input class="in num" type="text" inputmode="decimal" placeholder="Quanto usou" data-useqty="${esc(p.key)}" aria-label="Quantidade usada de ${esc(p.name)}" ${p.left > 0 ? '' : 'disabled'} />
+              <span class="unit-tag">${esc(p.unit)}</span>
+            </div>
+            ${p.activeLots.length > 1 ? `<select class="in st-lotsel" data-uselot="${esc(p.key)}" aria-label="De qual compra tirar">
+              <option value="">Tirar do que vence antes</option>${lotOptions}
+            </select>` : ''}
+            <button type="button" class="btn btn-dark" data-use="${esc(p.key)}" ${p.left > 0 ? '' : 'disabled'}>Dar baixa</button>
+            <button type="button" class="btn btn-soft" data-rebuy="${esc(p.key)}">Comprei de novo</button>
           </div>
-          ${p.activeLots.length > 1 ? `<select class="in st-lotsel" data-uselot="${esc(p.key)}" aria-label="De qual compra tirar">
-            <option value="">Tirar do que vence antes</option>${lotOptions}
-          </select>` : ''}
-          <button type="button" class="btn btn-soft" data-use="${esc(p.key)}" ${p.left > 0 ? '' : 'disabled'}>Dar baixa</button>
-          <button type="button" class="btn btn-soft" data-toggle="${esc(p.key)}" aria-expanded="${open}">${open ? 'Esconder' : 'Ver'} compras e histórico (${p.lots.length})</button>
-          <button type="button" class="btn btn-soft" data-rebuy="${esc(p.key)}">Comprar de novo</button>
-        </div>
-        <div class="st-lots" ${open ? '' : 'hidden'}>
           <div class="table-scroll">
-            <table class="data-table">
+            <table class="data-table lot-table">
               <thead><tr><th class="l">Comprado em</th><th class="l">Validade</th><th>Comprou</th><th>Usou</th><th>Resta</th><th>Pago</th><th></th></tr></thead>
               <tbody>${lots}</tbody>
             </table>
           </div>
-          <h4 class="hist-title">Histórico de ${esc(p.name)}</h4>
-          ${historyHtml(hist, false)}
+          <details class="fold small-fold">
+            <summary>Histórico de ${esc(p.name)}</summary>
+            ${historyHtml(hist, false)}
+          </details>
           ${p.lots.some((l) => !(parseNum(l.qtyLeft) > 0)) ? `<button type="button" class="btn btn-soft st-clean" data-clean="${esc(p.key)}" title="Também apaga o histórico dessas compras">Apagar compras que acabaram</button>` : ''}
         </div>
       </div>`;
@@ -634,7 +651,7 @@ function undoUse(lotId, useId) {
 }
 
 function onStockClick(e) {
-  const t = e.target.closest('button');
+  const t = e.target.closest('button, [data-toggle]');
   if (!t) return;
   if (t.dataset.use) { useStockManual(t.dataset.use); return; }
   if (t.dataset.undouse) { const [lid, uid] = t.dataset.undouse.split('|'); undoUse(lid, uid); return; }
@@ -669,6 +686,7 @@ function onStockClick(e) {
       $('stUnit').value = last.packUnit || last.unit;
       $('stPackPrice').value = last.packs ? moneyToInput(parseNum(last.price) / parseNum(last.packs)) : moneyToInput(parseNum(last.price));
     }
+    openPurchaseForm();
     $('stPacks').value = '1';
     if (last && last.storage) { $('stStorage').value = last.storage; stStorageTouched = true; }
     suggestPurchaseStorage();
@@ -717,7 +735,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Enter' && e.target.dataset.useqty) { e.preventDefault(); useStockManual(e.target.dataset.useqty); }
   });
   $('stSearch').addEventListener('input', renderStock);
-  $('stCancelEdit').addEventListener('click', cancelEditLot);
+  $('stCancelEdit').addEventListener('click', () => { cancelEditLot(); closePurchaseForm(); });
+  $('stOpenForm').addEventListener('click', () => { openPurchaseForm(); $('stName').focus(); });
+  $('stCloseForm').addEventListener('click', closePurchaseForm);
+  $('stockList').addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset && e.target.dataset.toggle) { e.preventDefault(); e.target.click(); }
+  });
   ['stPacks', 'stPackQty', 'stUnit'].forEach((id) => $(id).addEventListener('input', updateLeftField));
   $('stLeft').addEventListener('input', () => { stLeftTouched = true; });
   $('stSumPeriod').addEventListener('change', () => renderStockSummary(stockProducts()));
