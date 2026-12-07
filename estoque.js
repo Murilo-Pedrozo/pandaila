@@ -17,6 +17,7 @@ const STOCK_KEY = 'doces_estoque_v1';
 const SOON_DAYS = 7;
 
 let stockFilter = 'all';
+let stStorageTouched = false;
 const openProducts = new Set();
 
 // ---------------------------------------------------------------- dados
@@ -179,8 +180,18 @@ function readPurchase() {
     packs, packQty, unitSel, packPrice, unit,
     qty: Math.round(total * 1000) / 1000,
     price: Math.round(packs * packPrice * 100) / 100,
-    note: $('stNote').value.trim()
+    note: $('stNote').value.trim(),
+    storage: $('stStorage').value
   };
+}
+
+/** Sugere onde guardar pelo nome do produto (até a pessoa escolher outro) */
+function suggestPurchaseStorage() {
+  const sug = typeof ingredientStorage === 'function' ? ingredientStorage($('stName').value) : null;
+  if (!stStorageTouched) $('stStorage').value = sug ? sug.place : '';
+  const place = $('stStorage').value;
+  const tip = place && typeof PLACES !== 'undefined' ? PLACES[place].tip : '';
+  setText('stStorageHint', [sug && sug.note ? `${capitalize(sug.note)}.` : '', tip].filter(Boolean).join(' '));
 }
 
 function updatePurchasePreview() {
@@ -208,6 +219,7 @@ function fillPurchaseFromKnown() {
     if (UNIT_OPTIONS.includes(lib.pkgUnit)) $('stUnit').value = lib.pkgUnit;
     if (!$('stPackPrice').value) $('stPackPrice').value = moneyToInput(lib.price);
   }
+  suggestPurchaseStorage();
   updatePurchasePreview();
 }
 
@@ -226,7 +238,7 @@ function addPurchase() {
     id: newId(), name: p.name, unit: p.unit,
     qtyInitial: p.qty, qtyLeft: p.qty, price: p.price,
     packs: p.packs, packQty: p.packQty, packUnit: p.unitSel,
-    buyDate: p.buyDate, expiry: p.expiry, note: p.note,
+    buyDate: p.buyDate, expiry: p.expiry, note: p.note, storage: p.storage,
     createdAt: new Date().toISOString()
   });
   if (!setStock(list)) return;
@@ -235,6 +247,8 @@ function addPurchase() {
   if (p.packPrice > 0) saveToLibrary([{ name: p.name, price: p.packPrice, pkgQty: p.packQty, pkgUnit: p.unitSel }]);
 
   ['stPacks', 'stPackQty', 'stPackPrice', 'stExpiry', 'stNote', 'stName'].forEach((id) => { $(id).value = ''; });
+  stStorageTouched = false;
+  suggestPurchaseStorage();
   $('stPreview').textContent = '';
   openProducts.add(stockKey(p.name, p.unit));
   renderStock();
@@ -245,7 +259,9 @@ function addPurchase() {
 // ---------------------------------------------------------------- tela
 function renderStockBadge() {
   const prods = stockProducts();
-  const n = prods.filter((p) => p.status === 'expired' || p.status === 'soon').length;
+  const n = prods.filter((p) => p.status === 'expired' || p.status === 'soon').length
+    + (typeof finishedAlertCount === 'function' ? finishedAlertCount() : 0);
+  if (typeof renderExpiryAlert === 'function') renderExpiryAlert();
   const b = $('stockBadge');
   if (!b) return;
   b.textContent = String(n);
@@ -264,9 +280,9 @@ function renderStock() {
   const value = active.reduce((s, p) => s + p.value, 0);
   const expValue = expLots.reduce((s, l) => s + parseNum(l.qtyLeft) * (parseNum(l.qtyInitial) ? parseNum(l.price) / parseNum(l.qtyInitial) : 0), 0);
 
-  setText('stProducts', String(active.length));
+  countTo('stProducts', active.length, (n) => String(Math.round(n)));
   setText('stProductsSub', all.length - active.length ? `${all.length - active.length} acabaram` : `${lotsActive.length} ${lotsActive.length === 1 ? 'lote' : 'lotes'}`);
-  setText('stValue', brl(value));
+  countTo('stValue', value, brl);
   setText('stSoon', String(soonLots.length));
   setText('stSoonSub', soonLots.length ? [...new Set(soonLots.map((l) => l.name))].slice(0, 3).join(', ') : 'nada vencendo');
   setText('stExpired', String(expLots.length));
@@ -310,6 +326,11 @@ function renderStock() {
       ? '<span class="exp none">acabou</span>'
       : e ? `<span class="exp ${e.cls}">${esc(e.text)}</span>` : '<span class="exp none">sem validade</span>';
     const open = openProducts.has(p.key);
+    const lastLot = p.lots.slice().sort((a, b) => String(b.buyDate).localeCompare(String(a.buyDate)))[0] || {};
+    const sug = typeof ingredientStorage === 'function' ? ingredientStorage(p.name) : null;
+    const place = lastLot.storage || (sug ? sug.place : '');
+    const initActive = p.activeLots.reduce((s, l) => s + parseNum(l.qtyInitial), 0);
+    const pctLeft = initActive > 0 ? Math.round((p.left / initActive) * 100) : 0;
     const lots = p.lots.map((l) => {
       const le = expiryInfo(l.expiry);
       const empty = !(parseNum(l.qtyLeft) > 0);
@@ -327,10 +348,11 @@ function renderStock() {
         <div class="st-head">
           <div class="st-name">
             <b>${esc(p.name)}</b>
-            <small>${p.activeLots.length} ${p.activeLots.length === 1 ? 'lote' : 'lotes'} · ${esc(brl(p.value))} em estoque${p.expiredQty > 0 ? ` · <span class="neg-txt">${esc(fmtStockQty(p.expiredQty, p.unit))} vencido</span>` : ''}</small>
+            <small>${typeof placeTag === 'function' ? placeTag(place) + ' · ' : ''}${p.activeLots.length} ${p.activeLots.length === 1 ? 'lote' : 'lotes'} · ${esc(brl(p.value))} em estoque${p.expiredQty > 0 ? ` · <span class="neg-txt">${esc(fmtStockQty(p.expiredQty, p.unit))} vencido</span>` : ''}</small>
           </div>
           <div class="st-qty"><strong>${esc(fmtStockQty(p.left, p.unit))}</strong>${pill}</div>
         </div>
+        ${p.status !== 'empty' ? `<div class="meter ${p.status}" title="${pctLeft}% do que foi comprado ainda está aqui"><i style="width:${pctLeft}%"></i></div>` : ''}
         <div class="st-actions">
           <div class="qty st-use">
             <input class="in num" type="text" inputmode="decimal" placeholder="Qtd. usada" data-useqty="${esc(p.key)}" aria-label="Quantidade usada de ${esc(p.name)}" ${p.left > 0 ? '' : 'disabled'} />
@@ -389,6 +411,8 @@ function onStockClick(e) {
       $('stPackPrice').value = last.packs ? moneyToInput(parseNum(last.price) / parseNum(last.packs)) : moneyToInput(parseNum(last.price));
     }
     $('stPacks').value = '1';
+    if (last && last.storage) { $('stStorage').value = last.storage; stStorageTouched = true; }
+    suggestPurchaseStorage();
     $('stBuyDate').value = todayISO();
     $('stExpiry').value = '';
     updatePurchasePreview();
@@ -422,6 +446,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('stAdd').addEventListener('click', addPurchase);
   ['stPacks', 'stPackQty', 'stPackPrice', 'stExpiry', 'stUnit'].forEach((id) => $(id).addEventListener('input', updatePurchasePreview));
   $('stName').addEventListener('change', fillPurchaseFromKnown);
+  $('stName').addEventListener('input', suggestPurchaseStorage);
+  $('stStorage').addEventListener('change', () => { stStorageTouched = true; suggestPurchaseStorage(); });
   document.querySelector('#viewStock .mov-form').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); addPurchase(); }
   });

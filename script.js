@@ -163,6 +163,34 @@ function toast(message, type = 'success') {
   }, 2800);
 }
 
+/** Anima um número na tela (de quanto estava até o valor novo) */
+function countTo(id, value, fmt) {
+  const el = $(id);
+  if (!el) return;
+  const to = Number.isFinite(value) ? value : 0;
+  const from = parseFloat(el.dataset.v || '0') || 0;
+  el.dataset.v = String(to);
+  const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  cancelAnimationFrame(el._raf);
+  if (still || Math.abs(to - from) < 0.005) { el.textContent = fmt(to); return; }
+  const t0 = performance.now();
+  const dur = 550;
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / dur);
+    const ease = 1 - Math.pow(1 - k, 3);
+    el.textContent = fmt(from + (to - from) * ease);
+    if (k < 1) el._raf = requestAnimationFrame(step);
+  };
+  el._raf = requestAnimationFrame(step);
+}
+
+/** Imprime (ou salva em PDF) a tela atual com um título */
+function printReport(title, sub) {
+  setText('printTitle', title);
+  setText('printDate', sub || new Date().toLocaleDateString('pt-BR'));
+  window.print();
+}
+
 // ---------------------------------------------------------------- nome do produto
 /**
  * Descobre como chamar cada unidade: "brigadeiro", "cone trufado", "geladinho".
@@ -210,6 +238,7 @@ function blankRecipe() {
     id: null, name: '', type: '', yield: 10, size: '', sizeUnit: 'g',
     overheadMode: 'monthly', overhead: 10, laborMinutes: 0, extra: 0,
     markup: 100, priceMode: 'markup', manualPrice: 0, roundUp: false,
+    shelfDays: '', storage: '', storageNote: '',
     ingredients: [blankIngredient()]
   };
 }
@@ -234,6 +263,9 @@ function normalizeRecipe(raw) {
   r.manualPrice = Math.max(0, parseNum(r.manualPrice));
   r.priceMode = r.priceMode === 'manual' ? 'manual' : 'markup';
   r.roundUp = !!r.roundUp;
+  r.shelfDays = Math.max(0, Math.round(parseNum(r.shelfDays))) || '';
+  r.storage = ['freezer', 'geladeira', 'ambiente'].includes(r.storage) ? r.storage : '';
+  r.storageNote = String(r.storageNote ?? '');
   const list = Array.isArray(raw?.ingredients) ? raw.ingredients : [];
   r.ingredients = list.length
     ? list.map((i) => ({
@@ -410,6 +442,17 @@ function update(userChange = false) {
   // Ingredientes
   setText('ingTotalFoot', brl(c.ingTotal));
 
+  // Validade e armazenamento do doce pronto
+  const hint = typeof shelfHint === 'function' ? shelfHint(label) : null;
+  const hintEl = $('shelfHint');
+  if (hint && (parseNum(recipe.shelfDays) !== hint.days || recipe.storage !== hint.place)) {
+    hintEl.innerHTML = `Sugestão para ${esc(label)}: <b>${hint.days} dias</b> ${hint.place === 'ambiente' ? 'em temperatura ambiente' : hint.place === 'freezer' ? 'no freezer' : 'na geladeira'}. Confira com a sua receita. <button type="button" class="linkish" id="useShelfHint">Usar sugestão</button>`;
+  } else {
+    hintEl.textContent = recipe.shelfDays
+      ? `Ao lançar a produção, a validade é preenchida sozinha: data da produção + ${recipe.shelfDays} ${recipe.shelfDays === 1 ? 'dia' : 'dias'}.`
+      : 'Com a validade preenchida, cada produção já sai com a data de vencimento.';
+  }
+
   // Custos adicionais
   $('ohMonthlyPanel').hidden = recipe.overheadMode !== 'monthly';
   $('ohPercentPanel').hidden = recipe.overheadMode !== 'percent';
@@ -515,6 +558,9 @@ function fillForm() {
   $('laborMinutes').value = numToInput(recipe.laborMinutes);
   $('extraCost').value = recipe.extra ? moneyToInput(recipe.extra) : '';
   $('roundUp').checked = recipe.roundUp;
+  $('shelfDays').value = recipe.shelfDays || '';
+  $('storage').value = recipe.storage || '';
+  $('storageNote').value = recipe.storageNote || '';
   renderIngredients();
   update(false);
   renderSaved();
@@ -837,7 +883,8 @@ function buildSummaryText() {
     `Custo por ${label}: ${brl(c.unitCost)}`,
     `Preço de venda: *${brl(c.price)}* (+${pct(c.effMarkup)})`,
     `Lucro por ${label}: ${brl(c.unitProfit)}`,
-    `Lucro da receita: *${brl(c.totalProfit)}*`
+    `Lucro da receita: *${brl(c.totalProfit)}*`,
+    ...(recipe.shelfDays || recipe.storage ? ['', `Validade: ${recipe.shelfDays ? `${recipe.shelfDays} dias` : '—'}${recipe.storage && typeof PLACES !== 'undefined' ? ` · guardar: ${PLACES[recipe.storage].label.toLowerCase()}` : ''}${recipe.storageNote ? ` (${recipe.storageNote})` : ''}`] : [])
   ].join('\n');
 }
 
@@ -861,8 +908,7 @@ async function copySummary() {
 }
 
 function printSheet() {
-  setText('printDate', `${recipe.name || 'Receita'} · ${new Date().toLocaleDateString('pt-BR')}`);
-  window.print();
+  printReport('Ficha de Precificação', `${recipe.name || 'Receita'} · ${new Date().toLocaleDateString('pt-BR')}`);
 }
 
 // ---------------------------------------------------------------- eventos
@@ -876,9 +922,10 @@ function bindEvents() {
   // Dados da receita
   const fields = {
     recipeName: 'name', productType: 'type', recipeYield: 'yield', unitSize: 'size',
-    sizeUnit: 'sizeUnit', overheadPercent: 'overhead', laborMinutes: 'laborMinutes', extraCost: 'extra'
+    sizeUnit: 'sizeUnit', overheadPercent: 'overhead', laborMinutes: 'laborMinutes', extraCost: 'extra',
+    shelfDays: 'shelfDays', storage: 'storage', storageNote: 'storageNote'
   };
-  const textFields = ['name', 'type', 'sizeUnit'];
+  const textFields = ['name', 'type', 'sizeUnit', 'storage', 'storageNote'];
   Object.entries(fields).forEach(([id, key]) => {
     $(id).addEventListener('input', (e) => {
       recipe[key] = textFields.includes(key) ? e.target.value : parseNum(e.target.value);
@@ -959,6 +1006,17 @@ function bindEvents() {
       recipe.markup = Math.round(compute(recipe).effMarkup);
       recipe.priceMode = 'markup';
     }
+    update(true);
+  });
+
+  $('shelfHint').addEventListener('click', (e) => {
+    if (e.target.id !== 'useShelfHint') return;
+    const h = shelfHint(productLabel(recipe));
+    if (!h) return;
+    recipe.shelfDays = h.days;
+    recipe.storage = h.place;
+    $('shelfDays').value = h.days;
+    $('storage').value = h.place;
     update(true);
   });
 

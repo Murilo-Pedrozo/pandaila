@@ -14,6 +14,7 @@
   <script src="script.js" defer></script>
   <script src="vendas.js" defer></script>
   <script src="estoque.js" defer></script>
+  <script src="prontos.js" defer></script>
 </head>
 <body>
 
@@ -56,9 +57,12 @@
     </div>
   </header>
 
+  <!-- Aviso de vencimento (aparece em todas as telas) -->
+  <div class="wrap no-print"><div id="expiryAlert" class="alert-bar" hidden></div></div>
+
   <!-- Cabeçalho que só aparece na impressão -->
   <div class="print-only print-head">
-    <h1>Ficha de Precificação</h1>
+    <h1 id="printTitle">Ficha de Precificação</h1>
     <p id="printDate"></p>
   </div>
 
@@ -114,6 +118,29 @@
             </div>
           </div>
         </div>
+        <div class="grid-fields three shelf-fields">
+          <div class="field">
+            <label for="shelfDays">Validade depois de pronto</label>
+            <div class="affix right">
+              <input id="shelfDays" class="in num" type="text" inputmode="numeric" placeholder="—" />
+              <span>dias</span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="storage">Como guardar</label>
+            <select id="storage" class="in">
+              <option value="">Escolha…</option>
+              <option value="freezer">Freezer</option>
+              <option value="geladeira">Geladeira</option>
+              <option value="ambiente">Temperatura ambiente</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="storageNote">Cuidado especial <small>(opcional)</small></label>
+            <input id="storageNote" class="in" type="text" placeholder="Ex.: pote bem fechado" autocomplete="off" />
+          </div>
+        </div>
+        <p class="note shelf-hint" id="shelfHint"></p>
         <p class="note">O <b>tipo de doce</b> é usado nos resultados ("custo por brigadeiro", "custo por cone"). Se deixar em branco, ele é tirado do nome da receita.</p>
       </section>
 
@@ -397,7 +424,7 @@
         <h2 class="page-title">Vendas e lucro</h2>
         <p class="sub">Lance o que você produziu, vendeu e perdeu para saber se está no lucro.</p>
       </div>
-      <div class="sales-tools">
+      <div class="sales-tools no-print">
         <div class="period">
           <label for="salesPeriod" class="label-strong">Período</label>
           <select id="salesPeriod" class="in"></select>
@@ -440,7 +467,7 @@
     <div class="sales-grid">
 
       <!-- Formulário de lançamento -->
-      <section class="card">
+      <section class="card no-print" id="movCard">
         <div class="card-head"><h3>Novo lançamento</h3></div>
 
         <div class="seg" role="radiogroup" aria-label="Tipo de lançamento">
@@ -487,6 +514,19 @@
             <label for="movPayment">Pagamento</label>
             <select id="movPayment" class="in"></select>
           </div>
+          <div class="field" data-kinds="producao">
+            <label for="movExpiry">Validade dos doces</label>
+            <input id="movExpiry" class="in" type="date" />
+          </div>
+          <div class="field" data-kinds="producao">
+            <label for="movStorage">Guardar em</label>
+            <select id="movStorage" class="in">
+              <option value="">—</option>
+              <option value="freezer">Freezer</option>
+              <option value="geladeira">Geladeira</option>
+              <option value="ambiente">Temperatura ambiente</option>
+            </select>
+          </div>
           <div class="field full" data-kinds="producao">
             <label class="check stock-check"><input type="checkbox" id="movStockOut" checked /> Dar baixa dos ingredientes no estoque</label>
           </div>
@@ -511,6 +551,7 @@
           </div>
         </div>
 
+        <p id="movLotTag" class="lot-tag" hidden></p>
         <p id="movPreview" class="calc-line"></p>
         <button type="button" class="btn btn-dark btn-block" id="btnAddMov">Lançar</button>
         <p class="help" id="movHelp"></p>
@@ -527,7 +568,7 @@
                 <th>Feitos</th>
                 <th>Vendidos</th>
                 <th>Perdidos</th>
-                <th title="Feitos − vendidos − perdidos (desde o início)">Estoque</th>
+                <th title="Feitos − vendidos − perdidos (desde o início)">Prontos</th>
                 <th>Faturamento</th>
                 <th>Lucro</th>
                 <th>Margem</th>
@@ -536,9 +577,31 @@
             <tbody id="byRecipeBody"></tbody>
           </table>
         </div>
-        <p class="help">Estoque = feitos − vendidos − perdidos, contando desde o primeiro lançamento. Só aparece se você lançar a produção.</p>
+        <p class="help">Prontos = feitos − vendidos − perdidos, desde o primeiro lançamento. Só aparece se você lançar a produção. Os lotes e as validades ficam em Estoque → Doces prontos.</p>
       </section>
     </div>
+
+    <!-- Relatório de vendas e perdas -->
+    <section class="card report-card">
+      <div class="card-head between">
+        <div>
+          <h3>Relatório de vendas e perdas</h3>
+          <p class="sub" id="chartNote"></p>
+        </div>
+        <div class="legend">
+          <span><i class="lg-net"></i>Vendas</span>
+          <span><i class="lg-loss"></i>Perdas (custo)</span>
+          <button type="button" class="btn btn-soft no-print" id="btnPrintSales">Imprimir / PDF</button>
+        </div>
+      </div>
+      <div id="salesChart" class="chart-box"></div>
+      <div class="report-grid">
+        <div><h4>Mais vendidos</h4><div id="rTop" class="bars"></div></div>
+        <div><h4>Formas de pagamento</h4><div id="rPay" class="bars"></div></div>
+        <div><h4>Perdas por motivo</h4><div id="rLoss" class="bars"></div></div>
+        <div><h4>Perdas por doce</h4><div id="rLossProd" class="bars"></div></div>
+      </div>
+    </section>
 
     <!-- Lista de lançamentos -->
     <section class="card">
@@ -569,106 +632,193 @@
   <!-- ===================== ESTOQUE ===================== -->
   <section class="wrap sales" id="viewStock" hidden>
 
-    <div class="sales-top">
+    <div class="sales-top no-print">
       <div>
-        <h2 class="page-title">Estoque de ingredientes</h2>
-        <p class="sub">Registre cada compra com a data e a validade. O sistema mostra o que você tem e avisa o que está vencendo.</p>
+        <h2 class="page-title">Estoque</h2>
+        <p class="sub">Doces prontos para vender, ingredientes comprados e tudo o que está perto de vencer.</p>
       </div>
     </div>
 
-    <div id="stockStatus" class="status-banner"></div>
+    <nav class="subtabs no-print" id="stockTabs" aria-label="Partes do estoque">
+      <button type="button" class="subtab" data-sv="prontos">Doces prontos <span class="sub-count" id="cntProntos"></span></button>
+      <button type="button" class="subtab" data-sv="ingredientes">Ingredientes</button>
+      <button type="button" class="subtab" data-sv="validade">Validades<span class="hide-sm"> e armazenamento</span></button>
+    </nav>
 
-    <div class="kpis four">
-      <div class="kpi">
-        <span>Produtos no estoque</span>
-        <strong id="stProducts">0</strong>
-        <small id="stProductsSub">—</small>
-      </div>
-      <div class="kpi">
-        <span>Valor em estoque</span>
-        <strong id="stValue">R$ 0,00</strong>
-        <small>pelo preço que você pagou</small>
-      </div>
-      <div class="kpi" id="stSoonCard">
-        <span>Vencendo em 7 dias</span>
-        <strong id="stSoon">0</strong>
-        <small id="stSoonSub">—</small>
-      </div>
-      <div class="kpi" id="stExpiredCard">
-        <span>Vencidos</span>
-        <strong id="stExpired">0</strong>
-        <small id="stExpiredSub">—</small>
-      </div>
-    </div>
-
-    <div class="sales-grid">
-
-      <!-- Registrar compra -->
-      <section class="card">
-        <div class="card-head"><h3 id="stFormTitle">Registrar compra</h3></div>
-        <div class="mov-form">
-          <div class="field full">
-            <label for="stName">Produto</label>
-            <input id="stName" class="in" type="text" list="ingLibrary" placeholder="Ex.: Leite condensado" autocomplete="off" />
-          </div>
-          <div class="field">
-            <label for="stBuyDate">Data da compra</label>
-            <input id="stBuyDate" class="in" type="date" />
-          </div>
-          <div class="field">
-            <label for="stExpiry">Validade <small>(opcional)</small></label>
-            <input id="stExpiry" class="in" type="date" />
-          </div>
-          <div class="field">
-            <label for="stPacks">Quantas embalagens</label>
-            <div class="affix right">
-              <input id="stPacks" class="in num" type="text" inputmode="numeric" placeholder="1" />
-              <span>un.</span>
-            </div>
-          </div>
-          <div class="field">
-            <label for="stPackQty">Tamanho de cada</label>
-            <div class="qty">
-              <input id="stPackQty" class="in num" type="text" inputmode="decimal" placeholder="395" />
-              <select id="stUnit" class="in-select" aria-label="Unidade da embalagem">
-                <option value="g">g</option>
-                <option value="kg">kg</option>
-                <option value="ml">ml</option>
-                <option value="L">L</option>
-                <option value="un">un</option>
-              </select>
-            </div>
-          </div>
-          <div class="field">
-            <label for="stPackPrice">Preço de cada embalagem</label>
-            <div class="affix">
-              <span>R$</span>
-              <input id="stPackPrice" class="in num" type="text" inputmode="decimal" placeholder="0,00" />
-            </div>
-          </div>
-          <div class="field">
-            <label for="stNote">Onde comprou <small>(opcional)</small></label>
-            <input id="stNote" class="in" type="text" placeholder="Ex.: Atacadão" />
-          </div>
+    <!-- Doces prontos -->
+    <div class="subview" id="svProntos">
+      <div id="fgStatus" class="status-banner"></div>
+      <div class="kpis four">
+        <div class="kpi">
+          <span>Doces prontos</span>
+          <strong id="fgUnits">0 un.</strong>
+          <small id="fgUnitsSub">—</small>
         </div>
-        <p id="stPreview" class="calc-line"></p>
-        <button type="button" class="btn btn-dark btn-block" id="stAdd">Registrar compra</button>
-        <p class="help">O preço também atualiza o cadastro de ingredientes, então as receitas novas já usam o preço da última compra.</p>
-      </section>
-
-      <!-- O que tem no estoque -->
+        <div class="kpi">
+          <span>Valem em vendas</span>
+          <strong id="fgValue">R$ 0,00</strong>
+          <small>pelo preço de venda atual</small>
+        </div>
+        <div class="kpi" id="fgSoonCard">
+          <span>Vencendo (até 2 dias)</span>
+          <strong id="fgSoon">0 un.</strong>
+          <small id="fgSoonSub">—</small>
+        </div>
+        <div class="kpi" id="fgExpiredCard">
+          <span>Vencidos</span>
+          <strong id="fgExpired">0 un.</strong>
+          <small id="fgExpiredSub">—</small>
+        </div>
+      </div>
       <section class="card">
         <div class="card-head between">
-          <h3>O que tem no estoque</h3>
-          <input id="stSearch" class="in st-search" type="search" placeholder="Buscar produto…" aria-label="Buscar produto" />
+          <h3>Prontos para vender</h3>
+          <button type="button" class="btn btn-dark" id="fgProduce">+ Lançar produção</button>
         </div>
-        <div class="chips" id="stFilter">
+        <div class="chips" id="fgFilter">
           <button type="button" class="chip active" data-f="all">Todos</button>
           <button type="button" class="chip" data-f="soon">Vencendo</button>
           <button type="button" class="chip" data-f="expired">Vencidos</button>
           <button type="button" class="chip" data-f="empty">Acabaram</button>
         </div>
-        <div id="stockList" class="stock-list"></div>
+        <div id="fgList" class="stock-list"></div>
+        <p class="help">Cada produção vira um lote com validade. As vendas saem primeiro do lote que vence antes; uma perda lançada pelo botão do lote sai daquele lote.</p>
+      </section>
+    </div>
+
+    <!-- Ingredientes -->
+    <div class="subview" id="svIngredientes" hidden>
+      <div id="stockStatus" class="status-banner"></div>
+
+      <div class="kpis four">
+        <div class="kpi">
+          <span>Produtos no estoque</span>
+          <strong id="stProducts">0</strong>
+          <small id="stProductsSub">—</small>
+        </div>
+        <div class="kpi">
+          <span>Valor em estoque</span>
+          <strong id="stValue">R$ 0,00</strong>
+          <small>pelo preço que você pagou</small>
+        </div>
+        <div class="kpi" id="stSoonCard">
+          <span>Vencendo em 7 dias</span>
+          <strong id="stSoon">0</strong>
+          <small id="stSoonSub">—</small>
+        </div>
+        <div class="kpi" id="stExpiredCard">
+          <span>Vencidos</span>
+          <strong id="stExpired">0</strong>
+          <small id="stExpiredSub">—</small>
+        </div>
+      </div>
+
+      <div class="sales-grid">
+
+        <!-- Registrar compra -->
+        <section class="card">
+          <div class="card-head"><h3 id="stFormTitle">Registrar compra</h3></div>
+          <div class="mov-form">
+            <div class="field full">
+              <label for="stName">Produto</label>
+              <input id="stName" class="in" type="text" list="ingLibrary" placeholder="Ex.: Leite condensado" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="stBuyDate">Data da compra</label>
+              <input id="stBuyDate" class="in" type="date" />
+            </div>
+            <div class="field">
+              <label for="stExpiry">Validade <small>(opcional)</small></label>
+              <input id="stExpiry" class="in" type="date" />
+            </div>
+            <div class="field">
+              <label for="stPacks">Quantas embalagens</label>
+              <div class="affix right">
+                <input id="stPacks" class="in num" type="text" inputmode="numeric" placeholder="1" />
+                <span>un.</span>
+              </div>
+            </div>
+            <div class="field">
+              <label for="stPackQty">Tamanho de cada</label>
+              <div class="qty">
+                <input id="stPackQty" class="in num" type="text" inputmode="decimal" placeholder="395" />
+                <select id="stUnit" class="in-select" aria-label="Unidade da embalagem">
+                  <option value="g">g</option>
+                  <option value="kg">kg</option>
+                  <option value="ml">ml</option>
+                  <option value="L">L</option>
+                  <option value="un">un</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="stPackPrice">Preço de cada embalagem</label>
+              <div class="affix">
+                <span>R$</span>
+                <input id="stPackPrice" class="in num" type="text" inputmode="decimal" placeholder="0,00" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="stStorage">Onde guardar</label>
+              <select id="stStorage" class="in">
+                <option value="">—</option>
+                <option value="freezer">Freezer</option>
+                <option value="geladeira">Geladeira</option>
+                <option value="ambiente">Armário / ambiente</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="stNote">Onde comprou <small>(opcional)</small></label>
+              <input id="stNote" class="in" type="text" placeholder="Ex.: Atacadão" />
+            </div>
+          </div>
+          <p class="help st-storage-hint" id="stStorageHint"></p>
+          <p id="stPreview" class="calc-line"></p>
+          <button type="button" class="btn btn-dark btn-block" id="stAdd">Registrar compra</button>
+          <p class="help">O preço também atualiza o cadastro de ingredientes, então as receitas novas já usam o preço da última compra.</p>
+        </section>
+
+        <!-- O que tem no estoque -->
+        <section class="card">
+          <div class="card-head between">
+            <h3>O que tem no estoque</h3>
+            <input id="stSearch" class="in st-search" type="search" placeholder="Buscar produto…" aria-label="Buscar produto" />
+          </div>
+          <div class="chips" id="stFilter">
+            <button type="button" class="chip active" data-f="all">Todos</button>
+            <button type="button" class="chip" data-f="soon">Vencendo</button>
+            <button type="button" class="chip" data-f="expired">Vencidos</button>
+            <button type="button" class="chip" data-f="empty">Acabaram</button>
+          </div>
+          <div id="stockList" class="stock-list"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Validades e armazenamento -->
+    <div class="subview" id="svValidade" hidden>
+      <div id="vStatus" class="status-banner"></div>
+      <section class="card">
+        <div class="card-head between">
+          <div>
+            <h3>Tudo o que tem, por vencimento</h3>
+            <p class="sub" id="vDate"></p>
+          </div>
+          <div class="v-tools no-print">
+            <div class="chips" id="vFilter">
+              <button type="button" class="chip active" data-f="all">Tudo</button>
+              <button type="button" class="chip" data-f="pronto">Doces prontos</button>
+              <button type="button" class="chip" data-f="ing">Ingredientes</button>
+            </div>
+            <button type="button" class="btn btn-soft" id="btnPrintValidity">Imprimir / PDF</button>
+          </div>
+        </div>
+        <div id="vReport"></div>
+      </section>
+      <section class="card guide-card">
+        <div class="card-head"><h3>Como armazenar</h3></div>
+        <div id="storageGuide" class="guide-grid"></div>
+        <p class="help">As validades sugeridas são pontos de partida. A validade real depende da receita, da embalagem e da temperatura: confira sempre.</p>
       </section>
     </div>
 
